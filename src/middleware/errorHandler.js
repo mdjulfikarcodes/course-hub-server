@@ -1,13 +1,7 @@
-import { NextFunction, Request, Response } from "express";
-import { env } from "../config/env";
-import { AppError } from "../utils/AppError";
+import { env } from "../config/env.js";
+import { AppError } from "../utils/AppError.js";
 
-export function errorHandler(
-  err: unknown,
-  _req: Request,
-  res: Response,
-  _next: NextFunction,
-): void {
+export function errorHandler(err, _req, res, _next) {
   const statusCode = err instanceof AppError ? err.statusCode : 500;
   const isServerError = statusCode >= 500;
 

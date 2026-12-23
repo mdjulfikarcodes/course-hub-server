@@ -1,11 +1,10 @@
-import { Server } from "http";
-import app from "./app";
-import { connectDatabase, disconnectDatabase } from "./config/database";
-import { env } from "./config/env";
+import app from "./app.js";
+import { connectDatabase, disconnectDatabase } from "./config/database.js";
+import { env } from "./config/env.js";
 
-let server: Server | undefined;
+let server;
 
-async function startServer(): Promise<void> {
+async function startServer() {
   server = app.listen(env.port, () => {
     console.log(`CourseHub API is running on http://localhost:${env.port} (${env.nodeEnv})`);
   });
@@ -18,12 +17,12 @@ async function startServer(): Promise<void> {
   }
 }
 
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(signal) {
   console.log(`${signal} received. Shutting down gracefully...`);
 
   if (server) {
-    await new Promise<void>((resolve, reject) => {
-      server!.close((error) => (error ? reject(error) : resolve()));
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
     });
   }
 

@@ -1,15 +1,19 @@
 {
   "name": "course-hub-server",
   "version": "1.0.0",
-  "description": "CourseHub backend API built with Express, TypeScript and MongoDB",
+  "description": "CourseHub backend API built with Express, JavaScript and MongoDB",
   "private": true,
-  "main": "dist/index.js",
+  "type": "module",
+  "main": "src/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "production": "npm run build && node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "dev": "nodemon src/index.js",
+    "start": "node src/index.js",
+    "production": "node src/index.js"
+  },
+  "nodemonConfig": {
+    "watch": ["src"],
+    "ext": "js,json",
+    "ignore": ["src/**/*.test.js"]
   },
   "license": "ISC",
   "dependencies": {
@@ -20,10 +24,6 @@
     "mongoose": "^9.13.6"
   },
   "devDependencies": {
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "nodemon": "^3.1.7"
   }
 }
