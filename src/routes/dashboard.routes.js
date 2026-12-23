@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  getAdminDashboardHandler,
   getInstructorDashboardHandler,
   getStudentDashboardHandler,
 } from "../controllers/dashboard.controller.js";
@@ -22,6 +23,13 @@ router.get(
   verifyToken,
   authorizeRoles("instructor"),
   getInstructorDashboardHandler,
+);
+
+router.get(
+  "/admin",
+  verifyToken,
+  authorizeRoles("admin"),
+  getAdminDashboardHandler,
 );
 
 export default router;

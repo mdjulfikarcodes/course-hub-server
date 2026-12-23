@@ -1,6 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import mongoose from "mongoose";
-import { ObjectId } from "mongodb";
 import { env } from "../config/env.js";
 
 export const USER_ROLES = ["student", "instructor", "admin"];
@@ -27,8 +26,10 @@ function getBearerToken(req) {
   return match ? match[1].trim() : null;
 }
 
-// Read the role from the database only when the token has no usable role.
-async function findRoleInDatabase(userId) {
+// Read the current role and account status from the database.
+// The status is server-owned, so a suspended account is blocked even
+// when its token is still valid.
+async function findUserAuthState(userId) {
   if (!mongoose.connection.db) {
     return null;
   }
@@ -36,15 +37,20 @@ async function findRoleInDatabase(userId) {
   const users = mongoose.connection.db.collection("user");
   const filters = [{ _id: userId }];
 
-  if (ObjectId.isValid(userId)) {
-    filters.push({ _id: new ObjectId(userId) });
+  if (mongoose.isObjectIdOrHexString(userId)) {
+    filters.push({ _id: new mongoose.Types.ObjectId(userId) });
   }
 
   for (const filter of filters) {
-    const user = await users.findOne(filter);
+    const user = await users.findOne(filter, {
+      projection: { role: 1, status: 1 },
+    });
 
-    if (user && isUserRole(user.role)) {
-      return user.role;
+    if (user) {
+      return {
+        role: isUserRole(user.role) ? user.role : null,
+        status: user.status === "suspended" ? "suspended" : "active",
+      };
     }
   }
 
@@ -76,11 +82,21 @@ export async function verifyToken(req, res, next) {
       });
     }
 
-    // The role comes from the signed token. If it is missing or unknown,
-    // read the role from the database. Never use a role sent by the client.
-    const role = isUserRole(payload.role)
-      ? payload.role
-      : await findRoleInDatabase(payload.sub);
+    const authState = await findUserAuthState(payload.sub);
+
+    if (authState?.status === "suspended") {
+      return res.status(403).json({
+        status: "error",
+        message: "Your account is suspended.",
+      });
+    }
+
+    // Prefer the current database role so role changes apply at once.
+    // Fall back to the signed token role when the database has no role.
+    // Never use a role sent by the client.
+    const role =
+      authState?.role ??
+      (isUserRole(payload.role) ? payload.role : null);
 
     if (!role) {
       return res.status(403).json({

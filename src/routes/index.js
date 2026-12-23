@@ -5,6 +5,7 @@ import dashboardRoutes from "./dashboard.routes.js";
 import enrollmentRoutes from "./enrollment.routes.js";
 import healthRoutes from "./health.routes.js";
 import reviewRoutes from "./review.routes.js";
+import userRoutes from "./user.routes.js";
 
 const router = Router();
 
@@ -14,5 +15,6 @@ router.use("/courses", courseRoutes);
 router.use("/enrollments", enrollmentRoutes);
 router.use("/reviews", reviewRoutes);
 router.use("/dashboard", dashboardRoutes);
+router.use("/users", userRoutes);
 
 export default router;
