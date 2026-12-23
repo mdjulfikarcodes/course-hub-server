@@ -1,4 +1,5 @@
 import { getStudentDashboard } from "../services/dashboard.service.js";
+import { getInstructorDashboard } from "../services/instructor-dashboard.service.js";
 
 export async function getStudentDashboardHandler(req, res) {
   const data = await getStudentDashboard(req.user.id);
@@ -6,6 +7,16 @@ export async function getStudentDashboardHandler(req, res) {
   res.status(200).json({
     success: true,
     message: "Student dashboard retrieved successfully",
+    data,
+  });
+}
+
+export async function getInstructorDashboardHandler(req, res) {
+  const data = await getInstructorDashboard(req.user.id);
+
+  res.status(200).json({
+    success: true,
+    message: "Instructor dashboard retrieved successfully",
     data,
   });
 }

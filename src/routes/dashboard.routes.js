@@ -1,5 +1,8 @@
 import { Router } from "express";
-import { getStudentDashboardHandler } from "../controllers/dashboard.controller.js";
+import {
+  getInstructorDashboardHandler,
+  getStudentDashboardHandler,
+} from "../controllers/dashboard.controller.js";
 import {
   authorizeRoles,
   verifyToken,
@@ -12,6 +15,13 @@ router.get(
   verifyToken,
   authorizeRoles("student"),
   getStudentDashboardHandler,
+);
+
+router.get(
+  "/instructor",
+  verifyToken,
+  authorizeRoles("instructor"),
+  getInstructorDashboardHandler,
 );
 
 export default router;
