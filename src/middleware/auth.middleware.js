@@ -107,6 +107,15 @@ export async function verifyToken(req, res, next) {
   }
 }
 
+// Public routes can still show private data when a valid token is present.
+export function optionalAuth(req, res, next) {
+  if (!getBearerToken(req)) {
+    return next();
+  }
+
+  return verifyToken(req, res, next);
+}
+
 export function authorizeRoles(...allowedRoles) {
   const roles = allowedRoles.filter(isUserRole);
 
