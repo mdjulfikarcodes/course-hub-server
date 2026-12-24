@@ -10,6 +10,10 @@ import {
   assertValidReviewId,
   validateReviewQuery,
 } from "../utils/review.validation.js";
+import {
+  sessionOptions,
+  withTransaction,
+} from "../utils/transaction.js";
 
 const SAFE_STUDENT_FIELDS = "name image";
 const COURSE_FIELDS = "title slug thumbnail status";
@@ -40,10 +44,16 @@ function duplicateReviewError() {
   return new AppError("You have already reviewed this course.", 409);
 }
 
-async function findReview(reviewId) {
+async function findReview(reviewId, session = null) {
   assertValidReviewId(reviewId);
 
-  const review = await Review.findById(reviewId);
+  const query = Review.findById(reviewId);
+
+  if (session) {
+    query.session(session);
+  }
+
+  const review = await query;
 
   if (!review) {
     throw new AppError("Review not found.", 404);
@@ -53,24 +63,31 @@ async function findReview(reviewId) {
 }
 
 // Rebuild the average from the source reviews, so it cannot drift.
-async function recalculateCourseRating(courseId) {
-  const [result] = await Review.aggregate([
+async function recalculateCourseRating(courseId, session = null) {
+  const aggregate = Review.aggregate([
     { $match: { course: new mongoose.Types.ObjectId(courseId) } },
     { $group: { _id: null, average: { $avg: "$rating" } } },
   ]);
 
+  if (session) {
+    aggregate.session(session);
+  }
+
+  const [result] = await aggregate;
   const average = result?.average ?? 0;
   const rating = Math.round(average * 100) / 100;
 
-  await Course.updateOne({ _id: courseId }, { $set: { rating } });
+  await Course.updateOne(
+    { _id: courseId },
+    { $set: { rating } },
+    sessionOptions(session),
+  );
 
   return rating;
 }
 
 function canManageReview(review, user) {
-  return (
-    user.role === "admin" || review.student.toString() === user.id
-  );
+  return user.role === "admin" || review.student.toString() === user.id;
 }
 
 export async function createReview(input, user) {
@@ -103,12 +120,36 @@ export async function createReview(input, user) {
   let review;
 
   try {
-    review = await Review.create({
-      // The student always comes from the verified token.
-      student: user.id,
-      course: course._id,
-      rating: input.rating,
-      comment: input.comment,
+    review = await withTransaction(async (session) => {
+      let created;
+
+      try {
+        [created] = await Review.create(
+          [
+            {
+              // The student always comes from the verified token.
+              student: user.id,
+              course: course._id,
+              rating: input.rating,
+              comment: input.comment,
+            },
+          ],
+          sessionOptions(session),
+        );
+
+        await recalculateCourseRating(course._id, session);
+
+        return created;
+      } catch (error) {
+        // Without a transaction, remove the review and restore the rating
+        // if the rating update fails.
+        if (!session && created) {
+          await Review.deleteOne({ _id: created._id }).catch(() => {});
+          await recalculateCourseRating(course._id).catch(() => {});
+        }
+
+        throw error;
+      }
     });
   } catch (error) {
     if (isDuplicateKeyError(error)) {
@@ -118,7 +159,6 @@ export async function createReview(input, user) {
     throw error;
   }
 
-  await recalculateCourseRating(course._id);
   await review.populate("student", SAFE_STUDENT_FIELDS);
 
   return review;
@@ -176,34 +216,80 @@ export async function listMyReviews(userId, query) {
 export async function getReview(reviewId) {
   const review = await findReview(reviewId);
 
+  // Reviews of drafts or deleted courses are not public.
+  const course = await Course.findById(review.course).select("status").lean();
+
+  if (!course || course.status !== "published") {
+    throw new AppError("Review not found.", 404);
+  }
+
   await review.populate("student", SAFE_STUDENT_FIELDS);
 
   return review;
 }
 
 export async function updateReview(reviewId, input, user) {
-  const review = await findReview(reviewId);
+  return withTransaction(async (session) => {
+    const review = await findReview(reviewId, session);
 
-  if (!canManageReview(review, user)) {
-    throw new AppError("You can only update your own reviews.", 403);
-  }
+    if (!canManageReview(review, user)) {
+      throw new AppError("You can only update your own reviews.", 403);
+    }
 
-  Object.assign(review, input);
-  await review.save();
+    const previousRating = review.rating;
+    const previousComment = review.comment;
 
-  await recalculateCourseRating(review.course);
-  await review.populate("student", SAFE_STUDENT_FIELDS);
+    Object.assign(review, input);
+    await review.save(session ? { session } : undefined);
 
-  return review;
+    try {
+      await recalculateCourseRating(review.course, session);
+    } catch (error) {
+      // Without a transaction, restore the old review and rating.
+      if (!session) {
+        await Review.updateOne(
+          { _id: review._id },
+          { $set: { rating: previousRating, comment: previousComment } },
+        ).catch(() => {});
+        await recalculateCourseRating(review.course).catch(() => {});
+      }
+
+      throw error;
+    }
+
+    await review.populate("student", SAFE_STUDENT_FIELDS);
+
+    return review;
+  });
 }
 
 export async function deleteReview(reviewId, user) {
-  const review = await findReview(reviewId);
+  await withTransaction(async (session) => {
+    const review = await findReview(reviewId, session);
 
-  if (!canManageReview(review, user)) {
-    throw new AppError("You can only delete your own reviews.", 403);
-  }
+    if (!canManageReview(review, user)) {
+      throw new AppError("You can only delete your own reviews.", 403);
+    }
 
-  await review.deleteOne();
-  await recalculateCourseRating(review.course);
+    const snapshot = {
+      student: review.student,
+      course: review.course,
+      rating: review.rating,
+      comment: review.comment,
+    };
+
+    await review.deleteOne(session ? { session } : undefined);
+
+    try {
+      await recalculateCourseRating(review.course, session);
+    } catch (error) {
+      // Without a transaction, put the review back and recalculate again.
+      if (!session) {
+        await Review.create([snapshot]).catch(() => {});
+        await recalculateCourseRating(review.course).catch(() => {});
+      }
+
+      throw error;
+    }
+  });
 }

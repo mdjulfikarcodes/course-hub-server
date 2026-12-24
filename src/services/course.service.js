@@ -1,10 +1,16 @@
 import { Course } from "../models/course.model.js";
+import { Enrollment } from "../models/enrollment.model.js";
+import { Review } from "../models/review.model.js";
 import { AppError } from "../utils/AppError.js";
 import {
   assertValidObjectId,
   slugify,
   validateCourseQuery,
 } from "../utils/course.validation.js";
+import {
+  sessionOptions,
+  withTransaction,
+} from "../utils/transaction.js";
 
 const SORT_OPTIONS = {
   newest: { createdAt: -1, _id: -1 },
@@ -243,5 +249,13 @@ export async function deleteCourse(courseId, user) {
     throw new AppError("You can only delete your own courses.", 403);
   }
 
-  await course.deleteOne();
+  // Remove dependent records with the course so no misleading enrollments
+  // or reviews stay behind. Use a transaction when the database supports it.
+  await withTransaction(async (session) => {
+    const options = sessionOptions(session);
+
+    await Review.deleteMany({ course: course._id }, options);
+    await Enrollment.deleteMany({ course: course._id }, options);
+    await Course.deleteOne({ _id: course._id }, options);
+  });
 }

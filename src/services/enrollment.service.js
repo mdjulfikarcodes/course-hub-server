@@ -8,6 +8,10 @@ import {
   assertValidEnrollmentId,
   validateEnrollmentQuery,
 } from "../utils/enrollment.validation.js";
+import {
+  sessionOptions,
+  withTransaction,
+} from "../utils/transaction.js";
 
 const COURSE_FIELDS =
   "title slug shortDescription thumbnail category level price duration status instructor";
@@ -52,15 +56,18 @@ async function findEnrollment(enrollmentId) {
 }
 
 // Adjust the public counter only when an enrollment enters or leaves "active".
-async function adjustEnrollmentCount(courseId, difference) {
+async function adjustEnrollmentCount(courseId, difference, session = null) {
   if (difference === 0) {
     return;
   }
+
+  const options = sessionOptions(session);
 
   if (difference > 0) {
     await Course.updateOne(
       { _id: courseId },
       { $inc: { enrollmentCount: difference } },
+      options,
     );
     return;
   }
@@ -69,6 +76,7 @@ async function adjustEnrollmentCount(courseId, difference) {
   await Course.updateOne(
     { _id: courseId, enrollmentCount: { $gt: 0 } },
     { $inc: { enrollmentCount: difference } },
+    options,
   );
 }
 
@@ -90,13 +98,37 @@ export async function createEnrollment(input, user) {
   let enrollment;
 
   try {
-    enrollment = await Enrollment.create({
-      // The student always comes from the verified token.
-      student: user.id,
-      course: course._id,
-      status: isFree ? "active" : "pending",
-      enrolledAt: new Date(),
-      completedAt: null,
+    enrollment = await withTransaction(async (session) => {
+      let created;
+
+      try {
+        [created] = await Enrollment.create(
+          [
+            {
+              // The student always comes from the verified token.
+              student: user.id,
+              course: course._id,
+              status: isFree ? "active" : "pending",
+              enrolledAt: new Date(),
+              completedAt: null,
+            },
+          ],
+          sessionOptions(session),
+        );
+
+        if (isFree) {
+          await adjustEnrollmentCount(course._id, 1, session);
+        }
+
+        return created;
+      } catch (error) {
+        // Without a transaction, remove the new enrollment if the counter fails.
+        if (!session && created) {
+          await Enrollment.deleteOne({ _id: created._id }).catch(() => {});
+        }
+
+        throw error;
+      }
     });
   } catch (error) {
     if (isDuplicateKeyError(error)) {
@@ -104,10 +136,6 @@ export async function createEnrollment(input, user) {
     }
 
     throw error;
-  }
-
-  if (isFree) {
-    await adjustEnrollmentCount(course._id, 1);
   }
 
   await enrollment.populate("course", COURSE_FIELDS);
@@ -253,34 +281,53 @@ export async function updateEnrollmentStatus(enrollmentId, status, user) {
     );
   }
 
-  const wasActive = enrollment.status === "active";
+  const previousStatus = enrollment.status;
+  const previousCompletedAt = enrollment.completedAt ?? null;
 
-  // Use the old status in the filter so two requests cannot apply the same change.
-  const updated = await Enrollment.findOneAndUpdate(
-    { _id: enrollment._id, status: enrollment.status },
-    {
-      $set: {
-        status,
-        completedAt: status === "completed" ? new Date() : null,
+  // Update the status and the counter together. Use the old status in the
+  // filter so two requests cannot apply the same transition.
+  const updated = await withTransaction(async (session) => {
+    const changed = await Enrollment.findOneAndUpdate(
+      { _id: enrollment._id, status: previousStatus },
+      {
+        $set: {
+          status,
+          completedAt: status === "completed" ? new Date() : null,
+        },
       },
-    },
-    { new: true, runValidators: true },
-  );
-
-  if (!updated) {
-    throw new AppError(
-      "The enrollment status changed in another request. Try again.",
-      409,
+      { new: true, runValidators: true, ...sessionOptions(session) },
     );
-  }
 
-  const isActive = status === "active";
+    if (!changed) {
+      throw new AppError(
+        "The enrollment status changed in another request. Try again.",
+        409,
+      );
+    }
 
-  if (!wasActive && isActive) {
-    await adjustEnrollmentCount(course._id, 1);
-  } else if (wasActive && !isActive) {
-    await adjustEnrollmentCount(course._id, -1);
-  }
+    try {
+      const wasActive = previousStatus === "active";
+      const isActive = status === "active";
+
+      if (!wasActive && isActive) {
+        await adjustEnrollmentCount(course._id, 1, session);
+      } else if (wasActive && !isActive) {
+        await adjustEnrollmentCount(course._id, -1, session);
+      }
+    } catch (error) {
+      // Without a transaction, restore the old status if the counter fails.
+      if (!session) {
+        await Enrollment.updateOne(
+          { _id: enrollment._id, status },
+          { $set: { status: previousStatus, completedAt: previousCompletedAt } },
+        ).catch(() => {});
+      }
+
+      throw error;
+    }
+
+    return changed;
+  });
 
   await updated.populate([
     { path: "course", select: COURSE_FIELDS },

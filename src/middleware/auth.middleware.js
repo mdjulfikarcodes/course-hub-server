@@ -84,7 +84,15 @@ export async function verifyToken(req, res, next) {
 
     const authState = await findUserAuthState(payload.sub);
 
-    if (authState?.status === "suspended") {
+    // A token for a deleted or unknown account must not grant access.
+    if (!authState) {
+      return res.status(401).json({
+        status: "error",
+        message: "Account not found.",
+      });
+    }
+
+    if (authState.status === "suspended") {
       return res.status(403).json({
         status: "error",
         message: "Your account is suspended.",
@@ -95,8 +103,7 @@ export async function verifyToken(req, res, next) {
     // Fall back to the signed token role when the database has no role.
     // Never use a role sent by the client.
     const role =
-      authState?.role ??
-      (isUserRole(payload.role) ? payload.role : null);
+      authState.role ?? (isUserRole(payload.role) ? payload.role : null);
 
     if (!role) {
       return res.status(403).json({
