@@ -6,7 +6,11 @@ function sanitizeForLog(value) {
   return String(value)
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer <redacted>")
     .replace(/mongodb(\+srv)?:\/\/[^\s"'`]+/gi, "mongodb://<redacted>")
-    .replace(/\/\/[^@\s/]+@/g, "//***@");
+    .replace(/\/\/[^@\s/]+@/g, "//***@")
+    .replace(
+      /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)\b\s*[:=]\s*[^\s,;"'`]+/gi,
+      "$1=<redacted>",
+    );
 }
 
 function normalizeError(err) {

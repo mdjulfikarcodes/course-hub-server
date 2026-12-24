@@ -295,7 +295,7 @@ export async function updateEnrollmentStatus(enrollmentId, status, user) {
           completedAt: status === "completed" ? new Date() : null,
         },
       },
-      { new: true, runValidators: true, ...sessionOptions(session) },
+      { returnDocument: "after", runValidators: true, ...sessionOptions(session) },
     );
 
     if (!changed) {

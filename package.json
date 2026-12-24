@@ -28,9 +28,15 @@
     "helmet": "^9.0.0",
     "jose": "^6.3.1",
     "mongodb": "^8.0.0",
-    "mongoose": "^9.13.6"
+    "mongoose": "^9.13.6",
+    "swagger-jsdoc": "^6.3.0",
+    "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.7"
+  },
+  "overrides": {
+    "minimatch": "^11.0.22",
+    "glob": "^14.0.9"
   }
 }

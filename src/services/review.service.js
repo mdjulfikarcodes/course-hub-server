@@ -272,6 +272,7 @@ export async function deleteReview(reviewId, user) {
     }
 
     const snapshot = {
+      _id: review._id,
       student: review.student,
       course: review.course,
       rating: review.rating,
